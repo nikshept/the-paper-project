@@ -24,10 +24,12 @@ def generate_batch(src_doc, num_pages, cfg, codes):
     """One combined PDF, every code's pages appended in sequence."""
     out_doc = pymupdf.open()
     progress = st.progress(0.0)
-    for i, code in enumerate(codes):
+    n = cfg.sheets_per_page
+    groups = [codes[i:i + n] for i in range(0, len(codes), n)]  # one group of codes per printed page
+    for i, group in enumerate(groups):
         for p in range(num_pages):
-            compose_page(src_doc, p, cfg, code, out_doc=out_doc)
-        progress.progress((i + 1) / len(codes))
+            compose_page(src_doc, p, cfg, group, out_doc=out_doc)
+        progress.progress((i + 1) / len(groups))
     progress.empty()
     pdf_bytes = out_doc.tobytes()
     out_doc.close()
@@ -102,19 +104,23 @@ with col_controls:
         marker_size = c1.slider("Marker size", 20, 80, 30)
         qr_size = c2.slider("QR size", 20, 80, 40)
 
-        qr_position = c1.radio("QR position", ["top", "bottom"], index=1, horizontal=True)
+        qr_x = c1.slider("QR horizontal (%)", 0, 100, 50)
+        qr_y = c2.slider("QR vertical (%)", 0, 100, 100)
+        sheets_per_page = c1.number_input("Sheets per page (stacked top to bottom)", 1, 4, 1)
 
     cfg = OverlayConfig(
         content_scale=content_scale,
         left_x=left_x, right_x=right_x, top_y=top_y, bottom_y=bottom_y,
-        marker_size=marker_size, qr_position=qr_position, qr_size=qr_size,
+        marker_size=marker_size, qr_x=qr_x, qr_y=qr_y, qr_size=qr_size,
+        sheets_per_page=sheets_per_page,
     )
+    sample_codes = codes[:sheets_per_page] if codes else ["SAMPLE"] * sheets_per_page  # first page's codes
 
     gen_sample, gen_batch = st.columns(2)
     if gen_sample.button("Generate sample", width="stretch"):
         out_doc = pymupdf.open()
         for p in range(num_pages):
-            compose_page(src_doc, p, cfg, sample_code, out_doc=out_doc)
+            compose_page(src_doc, p, cfg, sample_codes, out_doc=out_doc)
         st.download_button("Download sample PDF", out_doc.tobytes(),
                             file_name=f"{sample_code}.pdf", mime="application/pdf")
         out_doc.close()
@@ -130,7 +136,7 @@ with col_preview:
         st.session_state.preview_page = 0
     st.session_state.preview_page = min(st.session_state.preview_page, num_pages - 1)
 
-    png_bytes = preview_page_png(src_doc, st.session_state.preview_page, cfg, sample_code)
+    png_bytes = preview_page_png(src_doc, st.session_state.preview_page, cfg, sample_codes)
     st.image(png_bytes)
 
     p1, p2, p3 = st.columns([1, 2, 1])

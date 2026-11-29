@@ -12,6 +12,10 @@ it places another PDF page's content, as a vector object, scaled to fit
 a target rectangle, moving text position/size/everything together as
 one unit -- exactly what's needed here.
 
+Every output page is A4 portrait. It holds sheets_per_page copies of
+the source page, stacked top to bottom with a dashed cut line between
+them; each copy gets its own corner markers and its own QR.
+
 QR data format: "{tracking_code}-P{page_num}" -- distinct per page.
 """
 from __future__ import annotations
@@ -52,59 +56,71 @@ class OverlayConfig:
         # markers_ready() below
     bracket_arm_length: float = 20   # pt, only used when marker images aren't available
 
-    # --- QR code -- treated as part of the marker system, tied to margins ---
-    qr_position: str = "bottom"   # "top" | "bottom" -- the only two choices, see
-                                   # resolve_qr_position() for why x/y aren't free
+    # --- several sheets on one page, stacked top to bottom in equal strips ---
+    sheets_per_page: int = 1
+
+    # --- QR code -- placed inside the marker margins ---
+    qr_x: float = 50              # 0-100: 0 = against the left markers, 100 = against the right
+    qr_y: float = 100             # 0-100: 0 = against the top markers, 100 = against the bottom
     qr_size: float = 32           # pt
     show_tracking_code_text: bool = True
     qr_text_gap: float = 10        # pt, gap between QR and its adjacent text
-    qr_text_size: float = 12       # pt
+    qr_text_ratio: float = 0.3    # text size as a fraction of qr_size (40pt QR -> 12pt text)
 
 
-def resolve_qr_position(cfg: OverlayConfig, page_width: float, page_height: float) -> tuple:
-    """Returns (qr_x, qr_y) -- the QR's top-left corner. Horizontally
-    centered between the left/right margins; vertically center-aligned
-    with whichever edge's corner markers were chosen (top or bottom),
-    so the QR always lines up with the markers rather than floating
-    independently. Never touches content_scale or content positioning."""
-    margin_left = cfg.left_x
-    margin_right = page_width - cfg.right_x
-    x = (margin_left + margin_right) / 2 - cfg.qr_size / 2
+A4_WIDTH, A4_HEIGHT = 595.28, 841.89  # pt, every output page is A4 portrait
 
-    if cfg.qr_position == "top":
-        marker_center_y = cfg.top_y + cfg.marker_size / 2
-    elif cfg.qr_position == "bottom":
-        marker_center_y = page_height - cfg.bottom_y - cfg.marker_size / 2
-    else:
-        raise ValueError(f"qr_position must be 'top' or 'bottom', got {cfg.qr_position!r}")
 
-    y = marker_center_y - cfg.qr_size / 2
+# splits the A4 page into equal sheets, stacked top to bottom
+def _sheet_rects(cfg: OverlayConfig) -> list:
+    sheet_h = A4_HEIGHT / cfg.sheets_per_page
+    return [pymupdf.Rect(0, i * sheet_h, A4_WIDTH, (i + 1) * sheet_h) for i in range(cfg.sheets_per_page)]
+
+
+# dashed cut line along the top edge of every sheet except the first
+def _draw_cut_lines(page: pymupdf.Page, sheets: list):
+    for sheet in sheets[1:]:
+        page.draw_line((10, sheet.y0), (A4_WIDTH - 10, sheet.y0), color=(0.5, 0.5, 0.5), width=0.5, dashes="[4 4] 0")
+
+
+# the rectangle the corner markers sit on: the sheet minus the marker margins
+def _marker_box(cfg: OverlayConfig, sheet: pymupdf.Rect) -> pymupdf.Rect:
+    return pymupdf.Rect(sheet.x0 + cfg.left_x, sheet.y0 + cfg.top_y,
+                        sheet.x1 - cfg.right_x, sheet.y1 - cfg.bottom_y)
+
+
+# top-left corner of the QR, placed by qr_x / qr_y (0-100) inside the marker box
+def resolve_qr_position(cfg: OverlayConfig, sheet: pymupdf.Rect) -> tuple:
+    box = _marker_box(cfg, sheet)
+    x = box.x0 + (box.width - cfg.qr_size) * cfg.qr_x / 100
+    y = box.y0 + (box.height - cfg.qr_size) * cfg.qr_y / 100
     return x, y
 
 
 # ============================================================== GEOMETRY ==
 
-def _corner_rects(cfg: OverlayConfig, page_w: float, page_h: float) -> dict:
-    """Four corner marker rects, each using its OWN margin independently.
+def _corner_rects(cfg: OverlayConfig, sheet: pymupdf.Rect) -> dict:
+    """Four corner marker rects of one sheet.
     PyMuPDF coordinates: origin top-left, y increases downward."""
+    box = _marker_box(cfg, sheet)
     M = cfg.marker_size
     return {
-        0: pymupdf.Rect(cfg.left_x, cfg.top_y, cfg.left_x + M, cfg.top_y + M),
-        1: pymupdf.Rect(page_w - cfg.right_x - M, cfg.top_y, page_w - cfg.right_x, cfg.top_y + M),
-        2: pymupdf.Rect(page_w - cfg.right_x - M, page_h - cfg.bottom_y - M, page_w - cfg.right_x, page_h - cfg.bottom_y),
-        3: pymupdf.Rect(cfg.left_x, page_h - cfg.bottom_y - M, cfg.left_x + M, page_h - cfg.bottom_y),
+        0: pymupdf.Rect(box.x0, box.y0, box.x0 + M, box.y0 + M),
+        1: pymupdf.Rect(box.x1 - M, box.y0, box.x1, box.y0 + M),
+        2: pymupdf.Rect(box.x1 - M, box.y1 - M, box.x1, box.y1),
+        3: pymupdf.Rect(box.x0, box.y1 - M, box.x0 + M, box.y1),
     }
 
 
-def _content_target_rect(cfg: OverlayConfig, page_w: float, page_h: float) -> pymupdf.Rect:
-    """Where the original content gets scaled into -- deliberately
+def _content_target_rect(cfg: OverlayConfig, page_rect: pymupdf.Rect) -> pymupdf.Rect:
+    """Where one sheet's content gets scaled into -- deliberately
     INDEPENDENT of the marker margins. Controlled by content_scale
-    alone: scales the full page by that fraction, centered on the
-    page's own center."""
-    target_w = page_w * cfg.content_scale
-    target_h = page_h * cfg.content_scale
-    x0 = (page_w - target_w) / 2
-    y0 = (page_h - target_h) / 2
+    alone: scales the sheet by that fraction, centered on the
+    sheet's own center."""
+    target_w = page_rect.width * cfg.content_scale
+    target_h = page_rect.height * cfg.content_scale
+    x0 = page_rect.x0 + (page_rect.width - target_w) / 2
+    y0 = page_rect.y0 + (page_rect.height - target_h) / 2
     return pymupdf.Rect(x0, y0, x0 + target_w, y0 + target_h)
 
 
@@ -119,25 +135,25 @@ def markers_ready(cfg: OverlayConfig) -> bool:
     return all(os.path.exists(cfg.marker_image_paths.get(i, "")) for i in range(4))
 
 
-def _draw_corner_brackets(page: pymupdf.Page, cfg: OverlayConfig):
+def _draw_corner_brackets(page: pymupdf.Page, cfg: OverlayConfig, sheet: pymupdf.Rect):
     """Simple L-shaped corner brackets, drawn as vector lines -- no
     image assets needed."""
-    W, H = page.rect.width, page.rect.height
+    box = _marker_box(cfg, sheet)
     arm = cfg.bracket_arm_length
     corners = [
-        (cfg.left_x, cfg.top_y, 1, 1),                      # top-left
-        (W - cfg.right_x, cfg.top_y, -1, 1),                # top-right
-        (cfg.left_x, H - cfg.bottom_y, 1, -1),               # bottom-left
-        (W - cfg.right_x, H - cfg.bottom_y, -1, -1),         # bottom-right
+        (box.x0, box.y0, 1, 1),     # top-left
+        (box.x1, box.y0, -1, 1),    # top-right
+        (box.x0, box.y1, 1, -1),    # bottom-left
+        (box.x1, box.y1, -1, -1),   # bottom-right
     ]
     for x, y, dx, dy in corners:
         page.draw_line((x, y), (x + dx * arm, y), width=1)
         page.draw_line((x, y), (x, y + dy * arm), width=1)
 
 
-def _draw_corner_images(page: pymupdf.Page, cfg: OverlayConfig):
+def _draw_corner_images(page: pymupdf.Page, cfg: OverlayConfig, sheet: pymupdf.Rect):
     """Real marker images (e.g. ArUco), for when detection needs them."""
-    rects = _corner_rects(cfg, page.rect.width, page.rect.height)
+    rects = _corner_rects(cfg, sheet)
     for idx, rect in rects.items():
         path = cfg.marker_image_paths.get(idx)
         if path:
@@ -156,48 +172,55 @@ def _make_qr_png_bytes(data: str) -> bytes:
 
 # ============================================================== COMPOSING =
 
-def compose_page(src_doc: pymupdf.Document, page_num: int, cfg: OverlayConfig,
-                  tracking_code: str, out_doc: pymupdf.Document = None) -> pymupdf.Document:
-    """Builds ONE output page: the source page's content scaled into the
-    margin-defined safe area, plus corner markers and this page's QR.
-    Returns the containing document (a new single-page one, unless
-    `out_doc` is given -- in which case the page is appended to it)."""
-    src_page = src_doc[page_num]
-    page_w, page_h = src_page.rect.width, src_page.rect.height
-
-    if out_doc is None:
-        out_doc = pymupdf.open()
-    new_page = out_doc.new_page(width=page_w, height=page_h)
-
-    target_rect = _content_target_rect(cfg, page_w, page_h)
-    new_page.show_pdf_page(target_rect, src_doc, page_num, keep_proportion=True)
-
+# draws one sheet's corner markers, QR and the text next to the QR
+def _draw_markers_and_qr(new_page: pymupdf.Page, page_num: int, cfg: OverlayConfig,
+                         sheet: pymupdf.Rect, tracking_code: str):
     if markers_ready(cfg):
-        _draw_corner_images(new_page, cfg)
+        _draw_corner_images(new_page, cfg, sheet)
     else:
-        _draw_corner_brackets(new_page, cfg)
+        _draw_corner_brackets(new_page, cfg, sheet)
 
     qr_data = f"{tracking_code}-P{page_num + 1}"
     qr_bytes = _make_qr_png_bytes(qr_data)
-    qr_x, qr_y = resolve_qr_position(cfg, page_w, page_h)
+    qr_x, qr_y = resolve_qr_position(cfg, sheet)
     qr_rect = pymupdf.Rect(qr_x, qr_y, qr_x + cfg.qr_size, qr_y + cfg.qr_size)
     new_page.insert_image(qr_rect, stream=qr_bytes)
 
     if cfg.show_tracking_code_text:
+        text_size = cfg.qr_size * cfg.qr_text_ratio
         text_point = pymupdf.Point(
             qr_rect.x1 + cfg.qr_text_gap,
-            qr_rect.y0 + qr_rect.height / 2 + cfg.qr_text_size / 3,
+            qr_rect.y0 + qr_rect.height / 2 + text_size / 3,
         )
-        new_page.insert_text(text_point, qr_data, fontsize=cfg.qr_text_size)
+        new_page.insert_text(text_point, qr_data, fontsize=text_size)
 
+
+def compose_page(src_doc: pymupdf.Document, page_num: int, cfg: OverlayConfig,
+                  tracking_codes: list, out_doc: pymupdf.Document = None) -> pymupdf.Document:
+    """Builds ONE A4 output page, split into sheets_per_page equal strips.
+    Strip i gets the whole source page scaled into it, its own markers
+    and tracking_codes[i]. A strip with no code is left blank.
+    Returns the containing document (a new single-page one, unless
+    `out_doc` is given -- in which case the page is appended to it)."""
+    if out_doc is None:
+        out_doc = pymupdf.open()
+    new_page = out_doc.new_page(width=A4_WIDTH, height=A4_HEIGHT)
+
+    sheets = _sheet_rects(cfg)
+    for sheet, tracking_code in zip(sheets, tracking_codes):
+        target_rect = _content_target_rect(cfg, sheet)
+        new_page.show_pdf_page(target_rect, src_doc, page_num, keep_proportion=True)
+        _draw_markers_and_qr(new_page, page_num, cfg, sheet, tracking_code)
+
+    _draw_cut_lines(new_page, sheets)
     return out_doc
 
 
 def preview_page_png(src_doc: pymupdf.Document, page_num: int, cfg: OverlayConfig,
-                      tracking_code: str, dpi: int = 150) -> bytes:
+                      tracking_codes: list, dpi: int = 150) -> bytes:
     """Renders just one composed page to PNG bytes -- for a fast,
     interactive live preview without writing a full PDF to disk."""
-    tmp_doc = compose_page(src_doc, page_num, cfg, tracking_code)
+    tmp_doc = compose_page(src_doc, page_num, cfg, tracking_codes)
     pix = tmp_doc[0].get_pixmap(dpi=dpi)
     png_bytes = pix.tobytes("png")
     tmp_doc.close()
@@ -210,7 +233,7 @@ def stamp_pdf(input_path: str, output_path: str, cfg: OverlayConfig, tracking_co
     src_doc = pymupdf.open(input_path)
     out_doc = pymupdf.open()
     for page_num in range(len(src_doc)):
-        compose_page(src_doc, page_num, cfg, tracking_code, out_doc=out_doc)
+        compose_page(src_doc, page_num, cfg, [tracking_code] * cfg.sheets_per_page, out_doc=out_doc)
     out_doc.save(output_path)
     out_doc.close()
     src_doc.close()
