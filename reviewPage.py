@@ -3,7 +3,7 @@ import json
 import zipfile
 import cv2
 import streamlit as st
-from processorNew import process_images, build_responses_excel, build_eval_excel, pdf_to_image_files
+from processor import process_images, build_responses_excel, build_eval_excel, pdf_to_image_files
 
 st.set_page_config(layout="wide")
 

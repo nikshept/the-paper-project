@@ -2,7 +2,6 @@ import cv2, json, copy, pymupdf, io
 import numpy as np
 import openpyxl
 from dewarp import dewarp_image_A4
-import getResponses
 import streamlit as st
 import streamlit.logger
 import os
@@ -52,6 +51,10 @@ def validate_template(template, debug=False):
         msg = "No Response or Text box found in template. Please re-upload a valid template."
         print(msg) if debug else st.error(msg)
         return False
+    if any(box["box_type"] == "Response_Box" and "bubbles" not in box for box in template):
+        msg = "This template has no bubble positions. Please generate it again on the template page."
+        print(msg) if debug else st.error(msg)
+        return False
     return True
 
 ### Validate the images for successful dewarp, and reads QRs
@@ -90,6 +93,46 @@ def validate_images(image_files, template, debug=False):
 
     return flagged_images, dewarped_images, qr_ids
 
+# returns the darkest bubble and how far it beats the runner-up, as a fraction
+def score_row(counts):
+    ranked = sorted(counts, reverse=True)
+    top = ranked[0]
+    gap_ratio = (ranked[0] - ranked[1]) / top if top > 0 else 0
+    return counts.index(top), gap_ratio
+
+
+# scores a box using the bubble positions saved in the template
+def score_box(page_img, box, min_gap=0.3):
+    page_h, page_w = page_img.shape[:2]
+    x0, y0 = int(box["x1"] * page_w), int(box["y1"] * page_h)
+    crop = page_img[y0:int(box["y2"] * page_h), x0:int(box["x2"] * page_w)]
+
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    thresh = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)[1]
+    annotated = crop.copy()
+    results = []
+
+    for row in box["bubbles"]:
+        # page ratios -> pixels inside the crop
+        circles = [(int(x * page_w) - x0, int(y * page_h) - y0, int(r * page_w)) for x, y, r in row]
+        counts = []
+        for x, y, r in circles:
+            mask = np.zeros(thresh.shape, dtype="uint8")
+            cv2.circle(mask, (x, y), int(r * 0.8), 255, -1)    # inside the printed ring
+            counts.append(cv2.countNonZero(cv2.bitwise_and(thresh, mask)))
+
+        idx, gap_ratio = score_row(counts)
+        if gap_ratio >= min_gap:
+            x, y, r = circles[idx]
+            cv2.circle(annotated, (x, y), r, (0, 255, 0), 2)
+            results.append((idx + 1, gap_ratio, False, "template", "high confidence"))
+        else:
+            for x, y, r in circles:
+                cv2.circle(annotated, (x, y), r, (0, 0, 255), 1)
+            results.append((None, gap_ratio, True, "template", "low confidence"))
+
+    return results, annotated
+
 ### Process the pages and get results (responses and scored images)
 def extract_results(template, dewarped_images, qr_ids, debug=False):
     all_results = []
@@ -112,11 +155,7 @@ def extract_results(template, dewarped_images, qr_ids, debug=False):
                 if debug:
                     cv2.imwrite(f"output/00_cropped_{tag}.png", croppedResimg)
 
-                # templates with saved bubbles use the new scorer; older ones still detect per photo
-                if "bubbles" in box:
-                    results, imgResults = getResponses.score_box(img, box)
-                else:
-                    results, imgResults = getResponses.get_Responses(croppedResimg, box["bperRow"], tag, debug)
+                results, imgResults = score_box(img, box)
 
                 for label, (value, gap_ratio, flag, source, flagReason) in zip(box["questionlabels"].keys(), results):
                     box["questionlabels"][label] = {"model_value": value, "confidence_ratio": gap_ratio, "flagged": flag, "source": source, "flagReason": flagReason}
@@ -275,12 +314,3 @@ def process_images(image_files, template_file, debug=False, skip_failed=False):
         return None
 
     return extract_results(template, dewarped_images, qr_ids, debug=debug)
-
-if __name__ == "__main__":
-    image_files = [open(f"input/{name}", "rb") for name in ["image17.jpg"]]
-    template_file = open("input/page4_template.json", "rb")
-
-    all_results = process_images(image_files, template_file, debug=True)
-    if all_results:
-        build_responses_excel(all_results, "output/responses.xlsx")
-        json.dump(all_results, open("output/all_pages_results.json", "w"), indent=2)

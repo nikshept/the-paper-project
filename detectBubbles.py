@@ -2,7 +2,7 @@ import cv2
 import numpy as np
 
 
-# finds bubble outlines in a cropped box, grouped into rows (from getResponses.py)
+# finds bubble outlines in a cropped box, grouped into rows
 def find_bubble_rows(crop, page_w, y_gap=20):
     gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
     thresh = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)[1]
