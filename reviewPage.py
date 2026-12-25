@@ -75,7 +75,8 @@ elif st.session_state.step == "review":
         options = [str(n) for n in range(1, box["bperRow"] + 1)] + ["NA", "MULT"]
 
         for label, ans in box["questionlabels"].items():
-            current = str(ans["model_value"]) if ans["model_value"] is not None else options[-2]
+            value = ans.get("user_value", ans["model_value"])
+            current = str(value) if value is not None else "NA"
             choice = st.pills(label, options, default=current, label_visibility="collapsed", key=f"{tag}_{label}")
             ans["user_value"] = choice
 
