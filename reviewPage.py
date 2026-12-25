@@ -3,7 +3,7 @@ import json
 import zipfile
 import cv2
 import streamlit as st
-from processor import process_images, build_responses_excel, build_eval_excel, pdf_to_image_files
+from processor import process_images, build_responses_excel, build_eval_excel, build_text_excel, pdf_to_image_files
 
 st.set_page_config(layout="wide")
 
@@ -53,9 +53,6 @@ if st.session_state.step == "upload":
             if st.session_state.all_results_images:
                 st.session_state.review_idx = 0
                 st.session_state.step = "review"
-            elif st.session_state.text_results_images:
-                st.session_state.text_idx = 0
-                st.session_state.step = "review_text"
             else:
                 st.session_state.step = "download"
             st.rerun()
@@ -89,48 +86,11 @@ elif st.session_state.step == "review":
     if col8.button("Next" if idx < len(tags) - 1 else "Finish"):
         if idx < len(tags) - 1:
             st.session_state.review_idx += 1
-        elif st.session_state.text_results_images:
-            st.session_state.text_idx = 0
-            st.session_state.step = "review_text"
         else:
             st.session_state.step = "download"
         st.rerun()
 
-# -------------------- 3. Review Text --------------------
-
-elif st.session_state.step == "review_text":
-    text_tags = list(st.session_state.text_results_images.keys())
-    tidx = st.session_state.text_idx
-    ttag = text_tags[tidx]
-
-    st.caption(f"Text box {tidx + 1} of {len(text_tags)}: {ttag}")
-    
-    st.image(st.session_state.text_results_images[ttag], channels="BGR")
-
-    box = next(b for p in st.session_state.all_results for b in p["boxes"] if b.get("tag") == ttag)
-    label = list(box["questionlabels"].keys())[0]  # Text_Box always has exactly one label
-    ans = box["questionlabels"][label]
-
-    current_text = ans.get("user_value", "") if isinstance(ans, dict) else ""
-    entered_text = st.text_area("Transcription", value=current_text, key=f"text_{ttag}", height=200)
-
-    if not isinstance(ans, dict):
-        ans = {"model_value": None}
-    ans["user_value"] = entered_text
-    box["questionlabels"][label] = ans
-
-    col11, col12 = st.columns(2)
-    if col11.button("Back", disabled=tidx == 0):
-        st.session_state.text_idx -= 1
-        st.rerun()
-    if col12.button("Next" if tidx < len(text_tags) - 1 else "Finish"):
-        if tidx < len(text_tags) - 1:
-            st.session_state.text_idx += 1
-        else:
-            st.session_state.step = "download"
-        st.rerun()
-
-# -------------------- 4. download --------------------
+# -------------------- 3. download --------------------
 
 elif st.session_state.step == "download":
     all_results = st.session_state.all_results
@@ -141,15 +101,20 @@ elif st.session_state.step == "download":
     eval_buf = io.BytesIO()
     build_eval_excel(all_results, eval_buf)
 
+    text_buf = io.BytesIO()
+    build_text_excel(all_results, text_buf)
+
     zip_buf = io.BytesIO()
     with zipfile.ZipFile(zip_buf, "w") as zf:
         zf.writestr("results.json", json.dumps(all_results, indent=2))
 
         zf.writestr("responses.xlsx", resp_buf.getvalue())
         zf.writestr("model_evaluation.xlsx", eval_buf.getvalue())
+        zf.writestr("text_boxes/text_responses.xlsx", text_buf.getvalue())
 
         for tag, img in st.session_state.all_cropped_boxes.items():
             _, buf = cv2.imencode(".png", img)
-            zf.writestr(f"cropped_boxes/{tag}.png", buf.tobytes())
+            folder = "cropped_boxes" if "Response_Box" in tag else "text_boxes"
+            zf.writestr(f"{folder}/{tag}.png", buf.tobytes())
 
     st.download_button("Download all results (zip)", zip_buf.getvalue(), "results.zip")
