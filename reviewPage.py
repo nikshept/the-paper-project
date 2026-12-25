@@ -23,6 +23,10 @@ st.title("Review")
 if "step" not in st.session_state:
     st.session_state.step = "upload"
 
+# keep the skipped pages visible while reviewing and downloading
+if st.session_state.step != "upload" and st.session_state.get("skipped_pages"):
+    st.warning(f"Skipped pages: {', '.join(st.session_state.skipped_pages)}")
+
 # -------------------- 1. upload --------------------
 
 if st.session_state.step == "upload":
@@ -34,6 +38,8 @@ if st.session_state.step == "upload":
     with col2:
         template_file = st.file_uploader("Template JSON", type="json")
 
+    skip_failed = st.checkbox("Skip pages that fail and process the rest")
+
     if st.button("Process", disabled=not ((image_files or pdf_file) and template_file)):
         with st.spinner("Processing..."):
             files_to_process = pdf_to_image_files(pdf_file) if pdf_file else image_files
@@ -41,6 +47,7 @@ if st.session_state.step == "upload":
                 image_files=files_to_process,
                 template_file=template_file,
                 debug=False,
+                skip_failed=skip_failed,
             )
         if st.session_state.all_results:
             if st.session_state.all_results_images:
