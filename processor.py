@@ -112,7 +112,11 @@ def extract_results(template, dewarped_images, qr_ids, debug=False):
                 if debug:
                     cv2.imwrite(f"output/00_cropped_{tag}.png", croppedResimg)
 
-                results, imgResults = getResponses.get_Responses(croppedResimg, box["bperRow"], tag, debug)
+                # templates with saved bubbles use the new scorer; older ones still detect per photo
+                if "bubbles" in box:
+                    results, imgResults = getResponses.score_box(img, box)
+                else:
+                    results, imgResults = getResponses.get_Responses(croppedResimg, box["bperRow"], tag, debug)
 
                 for label, (value, gap_ratio, flag, source, flagReason) in zip(box["questionlabels"].keys(), results):
                     box["questionlabels"][label] = {"model_value": value, "confidence_ratio": gap_ratio, "flagged": flag, "source": source, "flagReason": flagReason}
@@ -259,14 +263,15 @@ def build_eval_excel(all_results, output_path):
     wb.save(output_path)
 
 ### Top level function: First validates, and then extracts results
-def process_images(image_files, template_file, debug=False):
+def process_images(image_files, template_file, debug=False, skip_failed=False):
     template = json.load(template_file)
 
     if not validate_template(template, debug=debug):
         return None
 
     flagged_images, dewarped_images, qr_ids = validate_images(image_files, template, debug=debug)
-    if flagged_images:
+    st.session_state.skipped_pages = flagged_images
+    if flagged_images and not skip_failed:
         return None
 
     return extract_results(template, dewarped_images, qr_ids, debug=debug)

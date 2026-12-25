@@ -50,6 +50,39 @@ def score_row(counts):
 	return counts.index(top), gap_ratio
 
 
+# scores a box using the bubble positions saved in the template
+def score_box(page_img, box, min_gap=0.3):
+	page_h, page_w = page_img.shape[:2]
+	x0, y0 = int(box["x1"] * page_w), int(box["y1"] * page_h)
+	crop = page_img[y0:int(box["y2"] * page_h), x0:int(box["x2"] * page_w)]
+
+	gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+	thresh = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)[1]
+	annotated = crop.copy()
+	results = []
+
+	for row in box["bubbles"]:
+		# page ratios -> pixels inside the crop
+		circles = [(int(x * page_w) - x0, int(y * page_h) - y0, int(r * page_w)) for x, y, r in row]
+		counts = []
+		for x, y, r in circles:
+			mask = np.zeros(thresh.shape, dtype="uint8")
+			cv2.circle(mask, (x, y), int(r * 0.8), 255, -1)    # inside the printed ring
+			counts.append(cv2.countNonZero(cv2.bitwise_and(thresh, mask)))
+
+		idx, gap_ratio = score_row(counts)
+		if gap_ratio >= min_gap:
+			x, y, r = circles[idx]
+			cv2.circle(annotated, (x, y), r, (0, 255, 0), 2)
+			results.append((idx + 1, gap_ratio, False, "template", "high confidence"))
+		else:
+			for x, y, r in circles:
+				cv2.circle(annotated, (x, y), r, (0, 0, 255), 1)
+			results.append((None, gap_ratio, True, "template", "low confidence"))
+
+	return results, annotated
+
+
 def get_Responses_Contour(image, bperRow, tag="", debug=False):
 	MIN_GAP_RATIO = 0.3
 	if debug:
