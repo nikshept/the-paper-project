@@ -150,7 +150,6 @@ def extract_results(template, dewarped_images, qr_ids, debug=False):
                 croppedResimg = img_cropper(img, box)
                 tag = f"{key}_{page_qr_id}_Response_Box{i}"
                 box["tag"] = tag
-                st.session_state.all_cropped_boxes[tag] = croppedResimg
                 if debug:
                     cv2.imwrite(f"output/00_cropped_{tag}.png", croppedResimg)
 

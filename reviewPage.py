@@ -114,7 +114,6 @@ elif st.session_state.step == "download":
 
         for tag, img in st.session_state.all_cropped_boxes.items():
             _, buf = cv2.imencode(".png", img)
-            folder = "cropped_boxes" if "Response_Box" in tag else "text_boxes"
-            zf.writestr(f"{folder}/{tag}.png", buf.tobytes())
+            zf.writestr(f"text_boxes/{tag}.png", buf.tobytes())
 
-    st.download_button("Download all results (zip)", zip_buf.getvalue(), "results.zip")
+    st.download_button("Download all results (zip)", zip_buf.getvalue(), "results.zip", on_click="ignore")
