@@ -166,7 +166,7 @@ def extract_results(template, dewarped_images, qr_ids, debug=False):
 
             elif box["box_type"] == "Text_Box":
                 croppedTextimg = img_cropper(img, box)
-                tag = f"{page_qr_id}_{'_'.join(box['questionlabels'])}"    # e.g. 687893-P1_f1
+                tag = f"{page_qr_id}_{'_'.join(box['questionlabels'])}_{os.path.splitext(key)[0]}"    # e.g. 687893-P1_f1_page3
                 box["tag"] = tag
                 st.session_state.all_cropped_boxes[tag] = croppedTextimg
                 if debug:
@@ -204,23 +204,6 @@ def build_responses_excel(all_results, output_path):
                     continue
                 col = 3 + all_labels.index(label)
                 ws.cell(row=r, column=col, value=ans.get("user_value"))
-
-    wb.save(output_path)
-
-# one row per page: the QR ID and an empty column for each text box
-def build_text_excel(all_results, output_path):
-    wb = openpyxl.Workbook()
-    ws = wb.active
-
-    labels = []
-    for page in all_results:
-        for box in page["boxes"]:
-            if box["box_type"] == "Text_Box":
-                labels += [label for label in box["questionlabels"] if label not in labels]
-
-    ws.append(["qr_ID"] + labels)
-    for page in all_results:
-        ws.append([page["qr_ID"]])
 
     wb.save(output_path)
 

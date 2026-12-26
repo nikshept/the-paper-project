@@ -3,7 +3,7 @@ import json
 import zipfile
 import cv2
 import streamlit as st
-from processor import process_images, build_responses_excel, build_eval_excel, build_text_excel, pdf_to_image_files
+from processor import process_images, build_responses_excel, build_eval_excel, pdf_to_image_files
 
 st.set_page_config(layout="wide")
 
@@ -102,16 +102,12 @@ elif st.session_state.step == "download":
     eval_buf = io.BytesIO()
     build_eval_excel(all_results, eval_buf)
 
-    text_buf = io.BytesIO()
-    build_text_excel(all_results, text_buf)
-
     zip_buf = io.BytesIO()
     with zipfile.ZipFile(zip_buf, "w") as zf:
         zf.writestr("results.json", json.dumps(all_results, indent=2))
 
         zf.writestr("responses.xlsx", resp_buf.getvalue())
         zf.writestr("model_evaluation.xlsx", eval_buf.getvalue())
-        zf.writestr("text_boxes/text_responses.xlsx", text_buf.getvalue())
 
         for tag, img in st.session_state.all_cropped_boxes.items():
             _, buf = cv2.imencode(".png", img)
