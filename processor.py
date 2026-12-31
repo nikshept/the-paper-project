@@ -43,10 +43,6 @@ def get_QR (croppedboxImage):
 
 ### Validate if the template has QR boxes and response boxes
 def validate_template(template, debug=False):
-    if not any(box["box_type"] == "QR_Box" for box in template):
-        msg = "No QR box found in template. Please re-upload a valid template."
-        print(msg) if debug else st.error(msg)
-        return False
     if not any(box["box_type"] in ("Response_Box", "Text_Box") for box in template):
         msg = "No Response or Text box found in template. Please re-upload a valid template."
         print(msg) if debug else st.error(msg)
@@ -57,10 +53,11 @@ def validate_template(template, debug=False):
         return False
     return True
 
-### Validate the images for successful dewarp, and reads QRs
+### Dewarps and reads the QR where possible, otherwise keeps the page as scanned
 def validate_images(image_files, template, debug=False):
-    qr_box = next(box for box in template if box["box_type"] == "QR_Box")
+    qr_box = next((box for box in template if box["box_type"] == "QR_Box"), None)
     flagged_images = []
+    unmarked_pages = []
     dewarped_images = {}
     qr_ids = {}
 
@@ -73,16 +70,14 @@ def validate_images(image_files, template, debug=False):
             flagged_images.append(f"{img_file.name} (low quality)")
             continue
 
+        # no markers means no dewarp and no QR
         dewarped = dewarp_image_A4(img_file, debug=debug)
+        qr_id = ""
         if dewarped is None:
-            flagged_images.append(f"{img_file.name} (dewarp failed)")
-            continue
-
-        cropped_qr = img_cropper(dewarped, qr_box)
-        qr_id = get_QR(cropped_qr)
-        if qr_id == "":
-            flagged_images.append(f"{img_file.name} (QR not detected)")
-            continue
+            dewarped = original
+            unmarked_pages.append(os.path.basename(img_file.name))
+        elif qr_box:
+            qr_id = get_QR(img_cropper(dewarped, qr_box))
 
         dewarped_images[os.path.basename(img_file.name)] = dewarped
         qr_ids[os.path.basename(img_file.name)] = qr_id
@@ -91,7 +86,7 @@ def validate_images(image_files, template, debug=False):
         msg = f"Please re-upload after improving the quality of: {flagged_images}"
         print(msg) if debug else st.error(msg)
 
-    return flagged_images, dewarped_images, qr_ids
+    return flagged_images, unmarked_pages, dewarped_images, qr_ids
 
 # returns the darkest bubble and how far it beats the runner-up, as a fraction
 def score_row(counts):
@@ -166,7 +161,8 @@ def extract_results(template, dewarped_images, qr_ids, debug=False):
 
             elif box["box_type"] == "Text_Box":
                 croppedTextimg = img_cropper(img, box)
-                tag = f"{page_qr_id}_{'_'.join(box['questionlabels'])}_{os.path.splitext(key)[0]}"    # e.g. 687893-P1_f1_page3
+                parts = [page_qr_id, *box["questionlabels"], os.path.splitext(key)[0]]
+                tag = "_".join(filter(None, parts))    # e.g. 687893-P1_f1_page3, or f1_page3 without a QR
                 box["tag"] = tag
                 st.session_state.all_cropped_boxes[tag] = croppedTextimg
                 if debug:
@@ -297,15 +293,13 @@ def build_eval_excel(all_results, output_path):
     wb.save(output_path)
 
 ### Top level function: First validates, and then extracts results
-def process_images(image_files, template_file, debug=False, skip_failed=False):
+def process_images(image_files, template_file, debug=False):
     template = json.load(template_file)
 
     if not validate_template(template, debug=debug):
         return None
 
-    flagged_images, dewarped_images, qr_ids = validate_images(image_files, template, debug=debug)
+    flagged_images, unmarked_pages, dewarped_images, qr_ids = validate_images(image_files, template, debug=debug)
     st.session_state.skipped_pages = flagged_images
-    if flagged_images and not skip_failed:
-        return None
-
+    st.session_state.unmarked_pages = unmarked_pages
     return extract_results(template, dewarped_images, qr_ids, debug=debug)

@@ -36,11 +36,10 @@ if st.session_state.step == "upload":
         if page_file is None:
             st.stop()
 
-        # dewarp aligns the markers the same way as in the photos processed later
+        # dewarp aligns the markers as in later processing; unmarked sheets are used as they are
         dewarped = dewarp_image_A4(page_file)
         if dewarped is None:
-            st.error("Could not find all 4 markers on this page. Please upload the sheet with markers on it.")
-            st.stop()
+            dewarped = cv2.imdecode(np.frombuffer(page_file.getvalue(), np.uint8), cv2.IMREAD_COLOR)
         rgb = cv2.cvtColor(dewarped, cv2.COLOR_BGR2RGB)
         st.session_state.template_img = Image.fromarray(rgb)
         st.session_state.page_name = page_file.name
@@ -49,7 +48,7 @@ if st.session_state.step == "upload":
 
 ### Drawing boxes on the image canvas and generating a template
 elif st.session_state.step == "label":
-    st.write("Step 2: Draw one box around each set of response bubbles and one box around the QR code.")
+    st.write("Step 2: Draw one box around each set of response bubbles, and around the QR code or written code.")
     img = st.session_state.template_img
     max_width = 700
     scale = min(1, max_width / img.width)

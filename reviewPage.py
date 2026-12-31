@@ -27,6 +27,14 @@ if "step" not in st.session_state:
 if st.session_state.step != "upload" and st.session_state.get("skipped_pages"):
     st.warning(f"Skipped pages: {', '.join(st.session_state.skipped_pages)}")
 
+# pages processed without dewarping or without a QR ID
+if st.session_state.step != "upload":
+    if st.session_state.get("unmarked_pages"):
+        st.warning(f"No corner markers found, continued without dewarping: {', '.join(st.session_state.unmarked_pages)}")
+    no_qr_pages = [page["page"] for page in st.session_state.all_results if not page["qr_ID"]]
+    if no_qr_pages:
+        st.warning(f"No QR found, so qr_ID is empty for: {', '.join(no_qr_pages)}")
+
 # -------------------- 1. upload --------------------
 
 if st.session_state.step == "upload":
@@ -38,8 +46,6 @@ if st.session_state.step == "upload":
     with col2:
         template_file = st.file_uploader("Template JSON", type="json")
 
-    skip_failed = st.checkbox("Skip pages that fail and process the rest")
-
     if st.button("Process", disabled=not ((image_files or pdf_file) and template_file)):
         with st.spinner("Processing..."):
             files_to_process = pdf_to_image_files(pdf_file) if pdf_file else image_files
@@ -47,7 +53,6 @@ if st.session_state.step == "upload":
                 image_files=files_to_process,
                 template_file=template_file,
                 debug=False,
-                skip_failed=skip_failed,
             )
         if st.session_state.all_results:
             if st.session_state.all_results_images:
