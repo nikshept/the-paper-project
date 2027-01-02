@@ -94,7 +94,7 @@ with col_controls:
     
 
     with st.expander("Advanced controls"): # advanced controls expand if user wants to change them
-        content_scale = st.number_input("Content scale (%)", 0, 120, 95) / 100.0
+        content_scale = st.number_input("Content scale (%)", 0, 120, 90) / 100.0
 
         c1, c2 = st.columns(2)
         left_x = c1.slider("Marker left", 0, 100, 30)
