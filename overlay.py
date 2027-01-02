@@ -65,7 +65,7 @@ class OverlayConfig:
     qr_size: float = 32           # pt
     show_tracking_code_text: bool = True
     qr_text_gap: float = 10        # pt, gap between QR and its adjacent text
-    qr_text_ratio: float = 0.3    # text size as a fraction of qr_size (40pt QR -> 12pt text)
+    qr_text_ratio: float = 0.12    # text size as a fraction of qr_size (40pt QR -> 12pt text)
 
 
 A4_WIDTH, A4_HEIGHT = 595.28, 841.89  # pt, every output page is A4 portrait
